@@ -15,13 +15,14 @@ import {
 import {
   CERT_METADATA_LABEL,
   buildCertificateRegistrationMetadata,
+  checkCertificateRegistration,
   buildMetadataTransaction,
   createPreprodProvider,
   getPreprodExplorerTxUrl,
   formatLovelaceToAda,
   formatKoiosError,
 } from "@/lib/cardano";
-import { copyToClipboard, truncateHash } from "@/lib/utils";
+import { copyToClipboard } from "@/lib/utils";
 
 export default function IssueCertificatePage() {
   const today = new Date().toISOString().split("T")[0];
@@ -181,6 +182,44 @@ export default function IssueCertificatePage() {
     }
   };
 
+  const checkAndApplyConfirmation = async (certificate: Certificate) => {
+    try {
+      const result = await checkCertificateRegistration(
+        certificate.transactionHash!,
+        certificate.id,
+        certificate.hash
+      );
+      if (!isMountedRef.current) return;
+
+      if (result.status === "pending") {
+        setStatusNote("Transaction is not yet indexed by Koios. It remains Submitted; retry in 10–15 seconds.");
+        return;
+      }
+      if (result.status === "invalid") {
+        setStatusNote(null);
+        setTxError(result.message);
+        return;
+      }
+
+      const confirmedCert = updateCertificate(certificate.id, {
+        registrationStatus: "Confirmed",
+        status: "Verified",
+        registeredAt: new Date().toISOString(),
+      });
+      if (confirmedCert) setIssuedCertificate(confirmedCert);
+      setTxError(null);
+      setStatusNote(`Confirmed in block ${result.blockHeight}; metadata label ${CERT_METADATA_LABEL} matches this certificate.`);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setStatusNote("The certificate remains Submitted. Retry the Koios check when the service is available.");
+      setTxError(
+        formatKoiosError(
+          err,
+          "Unable to query Koios Preprod right now. The transaction has not been marked Failed. Please retry shortly."
+        )
+      );
+    }
+  };
   const handleRegisterOnCardano = async () => {
     if (!issuedCertificate || !wallet || !connected) return;
 
@@ -232,18 +271,21 @@ export default function IssueCertificatePage() {
         "Transaction submitted to Cardano Preprod. Polling Koios for block confirmation..."
       );
 
-      // 4. Wait for blockchain confirmation
-      const provider = createPreprodProvider();
-      provider.onTxConfirmed(submittedHash, () => {
-        if (!isMountedRef.current) return;
-        const confirmedCert = updateCertificate(issuedCertificate.id, {
-          registrationStatus: "Confirmed",
-          status: "Verified",
-          registeredAt: new Date().toISOString(),
+      // Confirmation callbacks only trigger an independent Koios inclusion and metadata check.
+      const certificateToCheck = submittedCert ?? {
+        ...issuedCertificate,
+        transactionHash: submittedHash,
+        registrationStatus: "Submitted" as const,
+      };
+      try {
+        const provider = createPreprodProvider();
+        provider.onTxConfirmed(submittedHash, () => {
+          void checkAndApplyConfirmation(certificateToCheck);
         });
-        if (confirmedCert) setIssuedCertificate(confirmedCert);
-        setStatusNote("Certificate hash confirmed on Cardano Preprod.");
-      });
+      } catch (err) {
+        setStatusNote("Transaction is Submitted. The automatic Koios watcher is unavailable; use Refresh Status to retry.");
+        setTxError(formatKoiosError(err, "Unable to start automatic confirmation checks. Your submitted transaction remains pending."));
+      }
     } catch (err) {
       if (!isMountedRef.current) return;
       const failedCert = updateCertificate(issuedCertificate.id, {
@@ -268,44 +310,17 @@ export default function IssueCertificatePage() {
     if (!issuedCertificate?.transactionHash || isCheckingStatus) return;
 
     setIsCheckingStatus(true);
-    setStatusNote(null);
+    setTxError(null);
+    setStatusNote("Checking transaction inclusion and certificate metadata with Koios Preprod...");
 
     try {
-      const provider = createPreprodProvider();
-      const info = await provider.fetchTxInfo(issuedCertificate.transactionHash);
-      if (!isMountedRef.current) return;
-
-      if (info && info.block) {
-        const confirmedCert = updateCertificate(issuedCertificate.id, {
-          registrationStatus: "Confirmed",
-          status: "Verified",
-          registeredAt: new Date().toISOString(),
-        });
-        if (confirmedCert) setIssuedCertificate(confirmedCert);
-        setStatusNote(`Confirmed in block ${truncateHash(info.block, 10, 8)}.`);
-      } else {
-        setStatusNote("Transaction is still propagating on Preprod. Try refreshing again in 10–15 seconds.");
-      }
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("404") || msg.toLowerCase().includes("not found")) {
-        setStatusNote("Transaction is not yet indexed by Koios. Try refreshing again in 10–15 seconds.");
-      } else {
-        setStatusNote(
-          formatKoiosError(
-            err,
-            "Unable to query Koios right now. You can check the transaction on Preprod CardanoScan."
-          )
-        );
-      }
+      await checkAndApplyConfirmation(issuedCertificate);
     } finally {
       if (isMountedRef.current) {
         setIsCheckingStatus(false);
       }
     }
   };
-
   const handleResetForm = () => {
     setStudentName("");
     setCourseName("");

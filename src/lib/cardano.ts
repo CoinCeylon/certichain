@@ -87,6 +87,76 @@ export async function buildMetadataTransaction(
   };
 }
 
+export type CertificateRegistrationCheck =
+  | { status: "pending" }
+  | { status: "invalid"; message: string }
+  | { status: "confirmed"; blockHeight: number };
+
+export async function checkCertificateRegistration(
+  txHash: string,
+  certificateId: string,
+  certificateHash: string
+): Promise<CertificateRegistrationCheck> {
+  const request = async (endpoint: "tx_info" | "tx_metadata") => {
+    const response = await fetch(`${KOIOS_PREPROD_URL}/${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _tx_hashes: [txHash] }),
+    });
+    if (!response.ok) {
+      const error = new Error(`Koios Preprod request failed (HTTP ${response.status}).`);
+      Object.assign(error, { status: response.status });
+      throw error;
+    }
+    return response.json() as Promise<unknown>;
+  };
+
+  const [txInfoResult, metadataResult] = await Promise.all([
+    request("tx_info"),
+    request("tx_metadata"),
+  ]);
+  const transactions = Array.isArray(txInfoResult)
+    ? (txInfoResult as Array<{ tx_hash?: string; block_height?: number | null; block_hash?: string | null }>)
+    : [];
+  const transaction = transactions.find(
+    (item) => item.tx_hash?.toLowerCase() === txHash.toLowerCase()
+  );
+
+  if (!transaction || !transaction.block_height || !transaction.block_hash) {
+    return { status: "pending" };
+  }
+
+  const metadataRows = Array.isArray(metadataResult)
+    ? (metadataResult as Array<{ tx_hash?: string; metadata?: Record<string, unknown> }>)
+    : [];
+  const metadataRow = metadataRows.find(
+    (item) => item.tx_hash?.toLowerCase() === txHash.toLowerCase()
+  );
+  const label = metadataRow?.metadata?.[String(CERT_METADATA_LABEL)];
+
+  if (!label || typeof label !== "object" || Array.isArray(label)) {
+    return {
+      status: "invalid",
+      message: `Transaction is included in Preprod, but metadata label ${CERT_METADATA_LABEL} is missing.`,
+    };
+  }
+
+  const registration = label as Partial<CertificateRegistrationMetadata>;
+  if (
+    registration.application !== "CertiChain" ||
+    registration.type !== "certificate_registration" ||
+    registration.version !== 1 ||
+    registration.certificateId !== certificateId ||
+    registration.certificateHash?.toLowerCase() !== certificateHash.toLowerCase()
+  ) {
+    return {
+      status: "invalid",
+      message: `Transaction is included in Preprod, but metadata label ${CERT_METADATA_LABEL} does not match this certificate ID and SHA-256 hash.`,
+    };
+  }
+
+  return { status: "confirmed", blockHeight: transaction.block_height };
+}
 export function createPreprodProvider(): KoiosProvider {
   return new KoiosProvider("preprod");
 }
