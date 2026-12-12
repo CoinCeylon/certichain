@@ -124,7 +124,12 @@ export type CertificateRegistrationCheck =
   | { status: "invalid"; message: string }
   | { status: "confirmed"; blockHeight: number };
 
-export async function checkCertificateRegistration(
+const activeConfirmationRequests = new Map<
+  string,
+  Promise<CertificateRegistrationCheck>
+>();
+
+export function checkCertificateRegistration(
   txHash: string,
   certificate: Pick<
     Certificate,
@@ -137,8 +142,12 @@ export async function checkCertificateRegistration(
     | "issueDate"
   >
 ): Promise<CertificateRegistrationCheck> {
+  const requestKey = `${txHash.toLowerCase()}:${certificate.id.toUpperCase()}`;
+  const activeRequest = activeConfirmationRequests.get(requestKey);
+  if (activeRequest) return activeRequest;
+
   const hashScheme = getCertificateHashScheme(certificate);
-  const response = await fetch("/api/cardano/confirm-certificate", {
+  const request = fetch("/api/cardano/confirm-certificate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -152,27 +161,36 @@ export async function checkCertificateRegistration(
       issueDate: certificate.issueDate,
     }),
     cache: "no-store",
+  }).then(async (response) => {
+    const payload = (await response.json().catch(() => null)) as
+      | (CertificateRegistrationCheck & { error?: { message?: string; code?: string } })
+      | null;
+    if (!response.ok) {
+      const error = new Error(
+        payload?.error?.message ?? "The CertiChain Koios verification route returned an unexpected error."
+      );
+      Object.assign(error, { status: response.status, code: payload?.error?.code });
+      throw error;
+    }
+
+    if (
+      payload?.status === "pending" ||
+      (payload?.status === "invalid" && typeof payload.message === "string") ||
+      (payload?.status === "confirmed" && Number.isInteger(payload.blockHeight) && payload.blockHeight > 0)
+    ) {
+      return payload as CertificateRegistrationCheck;
+    }
+    throw new Error("The CertiChain verification route returned an invalid confirmation response.");
   });
 
-  const payload = (await response.json().catch(() => null)) as
-    | (CertificateRegistrationCheck & { error?: { message?: string; code?: string } })
-    | null;
-  if (!response.ok) {
-    const error = new Error(
-      payload?.error?.message ?? "The CertiChain Koios verification route returned an unexpected error."
-    );
-    Object.assign(error, { status: response.status, code: payload?.error?.code });
-    throw error;
-  }
-
-  if (
-    payload?.status === "pending" ||
-    (payload?.status === "invalid" && typeof payload.message === "string") ||
-    (payload?.status === "confirmed" && Number.isInteger(payload.blockHeight) && payload.blockHeight > 0)
-  ) {
-    return payload as CertificateRegistrationCheck;
-  }
-  throw new Error("The CertiChain verification route returned an invalid confirmation response.");
+  activeConfirmationRequests.set(requestKey, request);
+  const clearRequest = () => {
+    if (activeConfirmationRequests.get(requestKey) === request) {
+      activeConfirmationRequests.delete(requestKey);
+    }
+  };
+  void request.then(clearRequest, clearRequest);
+  return request;
 }
 export function createPreprodProvider(): KoiosProvider {
   return new KoiosProvider("preprod");

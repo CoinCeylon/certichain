@@ -4,6 +4,7 @@ import { useState } from "react";
 import Sidebar from "@/components/sidebar";
 import Header from "@/components/header";
 import MeshClientProvider from "@/components/mesh-provider";
+import CertificateConfirmationWatcher from "@/components/certificate-confirmation-watcher";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -14,6 +15,7 @@ export default function AppShell({ children }: AppShellProps) {
 
   return (
     <MeshClientProvider>
+      <CertificateConfirmationWatcher />
       <div className="min-h-screen bg-slate-50 flex">
         {/* Sidebar */}
         <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />

@@ -22,7 +22,7 @@ function getRegistrationDisplay(cert: Certificate) {
   }
   if (cert.registrationStatus === "Submitted") {
     return {
-      label: "Submitted (Pending)",
+      label: "Submitted – Waiting for blockchain confirmation",
       badgeClass: "bg-amber-50 text-amber-700 border border-amber-200",
       dotClass: "bg-amber-500",
     };
@@ -211,14 +211,20 @@ export default function CertificateTable({
                             {reg.label}
                           </span>
                           {cert.registrationStatus === "Submitted" && cert.transactionHash && (
-                            <button
-                              type="button"
-                              onClick={() => void refreshConfirmation(cert)}
-                              disabled={checkingCertificateId !== null}
-                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                            >
-                              {checkingCertificateId === cert.id ? "Checking..." : "↻ Check Koios"}
-                            </button>
+                            <>
+                              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-amber-500 border-t-transparent" aria-hidden="true" />
+                                Checking automatically
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void refreshConfirmation(cert)}
+                                disabled={checkingCertificateId !== null}
+                                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                {checkingCertificateId === cert.id ? "Checking..." : "↻ Check Koios"}
+                              </button>
+                            </>
                           )}
                         </div>
                         {confirmationMessage?.certificateId === cert.id && (

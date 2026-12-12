@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 export const CERTIFICATE_HASH_SCHEMES = {
   LEGACY_FIELDS_JSON_SHA256: "LEGACY_FIELDS_JSON_SHA256",
@@ -106,15 +106,17 @@ function getServerSnapshot(): string {
  */
 export function useCertificates(): Certificate[] {
   const rawString = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  try {
-    const parsed = JSON.parse(rawString);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed as Certificate[];
+  return useMemo(() => {
+    try {
+      const parsed = JSON.parse(rawString);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as Certificate[];
+      }
+      return DEMO_CERTIFICATES;
+    } catch {
+      return DEMO_CERTIFICATES;
     }
-    return DEMO_CERTIFICATES;
-  } catch {
-    return DEMO_CERTIFICATES;
-  }
+  }, [rawString]);
 }
 
 /**

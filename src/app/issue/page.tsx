@@ -7,6 +7,7 @@ import {
   Certificate,
   RegistrationStatus,
   CERTIFICATE_HASH_SCHEMES,
+  getCertificateById,
   getCertificateHashScheme,
   generateCertificateId,
   saveCertificate,
@@ -17,7 +18,6 @@ import {
   buildCertificateRegistrationMetadata,
   checkCertificateRegistration,
   buildMetadataTransaction,
-  createPreprodProvider,
   getPreprodExplorerTxUrl,
   formatLovelaceToAda,
   formatKoiosError,
@@ -69,6 +69,31 @@ export default function IssueCertificatePage() {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncIssuedCertificate = () => {
+      setIssuedCertificate((current) => {
+        if (!current) return current;
+        const latest = getCertificateById(current.id);
+        if (
+          latest &&
+          (latest.registrationStatus !== current.registrationStatus ||
+            latest.transactionHash !== current.transactionHash ||
+            latest.registeredAt !== current.registeredAt ||
+            latest.status !== current.status)
+        ) {
+          return latest;
+        }
+        return current;
+      });
+    };
+    window.addEventListener("certichain-update", syncIssuedCertificate);
+    window.addEventListener("storage", syncIssuedCertificate);
+    return () => {
+      window.removeEventListener("certichain-update", syncIssuedCertificate);
+      window.removeEventListener("storage", syncIssuedCertificate);
     };
   }, []);
 
@@ -280,33 +305,17 @@ export default function IssueCertificatePage() {
       // 2. Submit signed transaction to Cardano Preprod via Lace
       const submittedHash = await wallet.submitTx(signedTx);
 
-      if (!isMountedRef.current) return;
-
       // 3. Save txHash & Submitted status (NOT Confirmed yet!)
       const submittedCert = updateCertificate(issuedCertificate.id, {
         transactionHash: submittedHash,
         registrationStatus: "Submitted",
       });
-      if (submittedCert) setIssuedCertificate(submittedCert);
-      setUnsignedTx(null);
-      setStatusNote(
-        "Transaction submitted to Cardano Preprod. Polling Koios for block confirmation..."
-      );
-
-      // Confirmation callbacks only trigger an independent Koios inclusion and metadata check.
-      const certificateToCheck = submittedCert ?? {
-        ...issuedCertificate,
-        transactionHash: submittedHash,
-        registrationStatus: "Submitted" as const,
-      };
-      try {
-        const provider = createPreprodProvider();
-        provider.onTxConfirmed(submittedHash, () => {
-          void checkAndApplyConfirmation(certificateToCheck);
-        });
-      } catch (err) {
-        setStatusNote("Transaction is Submitted. The automatic Koios watcher is unavailable; use Refresh Status to retry.");
-        setTxError(formatKoiosError(err, "Unable to start automatic confirmation checks. Your submitted transaction remains pending."));
+      if (isMountedRef.current) {
+        if (submittedCert) setIssuedCertificate(submittedCert);
+        setUnsignedTx(null);
+        setStatusNote(
+          "Submitted – waiting for blockchain confirmation. Automatic Koios checks are running."
+        );
       }
     } catch (err) {
       if (!isMountedRef.current) return;
