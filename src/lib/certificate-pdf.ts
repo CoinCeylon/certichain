@@ -85,9 +85,12 @@ function drawFittedText(
 }
 
 export function getCertificateVerificationUrl(certificateId: string): string {
+  const configuredBaseUrl = process.env.NEXT_PUBLIC_CERTIFICATE_VERIFY_BASE_URL;
   const baseUrl =
-    process.env.NEXT_PUBLIC_CERTIFICATE_VERIFY_BASE_URL ||
-    (typeof window !== "undefined" ? window.location.origin : "");
+    configuredBaseUrl ||
+    (process.env.NODE_ENV !== "production" && typeof window !== "undefined"
+      ? window.location.origin
+      : "");
   if (!baseUrl) {
     throw new Error("Set NEXT_PUBLIC_CERTIFICATE_VERIFY_BASE_URL to create a public verification QR code.");
   }

@@ -122,7 +122,28 @@ export async function buildMetadataTransaction(
 export type CertificateRegistrationCheck =
   | { status: "pending" }
   | { status: "invalid"; message: string }
-  | { status: "confirmed"; blockHeight: number };
+  | {
+      status: "confirmed";
+      blockHeight: number;
+      registryStatus?:
+        | "stored"
+        | "already_exists"
+        | "conflict"
+        | "manual_update_required"
+        | "unavailable";
+      registryMessage?: string;
+      registryEntry?: {
+        certificateId: string;
+        studentName: string;
+        courseName: string;
+        institutionName: string;
+        issueDate: string;
+        certificateHash: string;
+        hashScheme: "LEGACY_FIELDS_JSON_SHA256" | "PDF_SHA256";
+        version: 1 | 2;
+        transactionHash: string;
+      };
+    };
 
 const activeConfirmationRequests = new Map<
   string,

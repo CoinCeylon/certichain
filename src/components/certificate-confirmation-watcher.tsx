@@ -21,6 +21,10 @@ interface PollJob {
 interface PollNotice {
   certificateId: string;
   message: string;
+  registryEntry?: Extract<
+    Awaited<ReturnType<typeof checkCertificateRegistration>>,
+    { status: "confirmed" }
+  >["registryEntry"];
 }
 
 function wait(ms: number, job: PollJob) {
@@ -102,7 +106,19 @@ export default function CertificateConfirmationWatcher() {
                 registeredAt: new Date().toISOString(),
               });
             }
-            setNotice(null);
+            setNotice(
+              result.registryStatus &&
+                result.registryStatus !== "stored" &&
+                result.registryStatus !== "already_exists"
+                ? {
+                    certificateId: certificate.id,
+                    message:
+                      result.registryMessage ??
+                      "Cardano confirmed this certificate, but the static registry needs attention.",
+                    registryEntry: result.registryEntry,
+                  }
+                : null
+            );
             return;
           }
 
@@ -157,6 +173,22 @@ export default function CertificateConfirmationWatcher() {
     []
   );
 
+  useEffect(() => {
+    const clearResolvedNotice = () => {
+      setNotice((current) =>
+        current && getCertificateById(current.certificateId)?.registrationStatus === "Confirmed"
+          ? null
+          : current
+      );
+    };
+    window.addEventListener("certichain-update", clearResolvedNotice);
+    window.addEventListener("storage", clearResolvedNotice);
+    return () => {
+      window.removeEventListener("certichain-update", clearResolvedNotice);
+      window.removeEventListener("storage", clearResolvedNotice);
+    };
+  }, []);
+
   if (!notice) return null;
 
   return (
@@ -166,6 +198,21 @@ export default function CertificateConfirmationWatcher() {
     >
       <p className="font-semibold text-amber-800">Confirmation status</p>
       <p className="mt-1">{notice.message}</p>
+      {notice.registryEntry && (
+        <div className="mt-2">
+          <p className="text-xs">Copy this verified entry into <code>src/data/certificates.json</code> and redeploy:</p>
+          <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-slate-950 p-2 text-[10px] text-slate-100">
+            {JSON.stringify(notice.registryEntry, null, 2)}
+          </pre>
+          <button
+            type="button"
+            onClick={() => void navigator.clipboard.writeText(JSON.stringify(notice.registryEntry, null, 2))}
+            className="mt-2 rounded-md border border-slate-300 px-2 py-1 text-xs font-semibold hover:bg-slate-50"
+          >
+            Copy registry entry
+          </button>
+        </div>
+      )}
     </div>
   );
 }

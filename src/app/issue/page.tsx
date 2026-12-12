@@ -254,7 +254,13 @@ export default function IssueCertificatePage() {
       if (isMountedRef.current) {
         setIssuedCertificate(confirmedCert);
         setTxError(null);
-        setStatusNote(`Confirmed in block ${result.blockHeight}; metadata label ${CERT_METADATA_LABEL} matches this certificate.`);
+        setStatusNote(
+          result.registryStatus &&
+            result.registryStatus !== "stored" &&
+            result.registryStatus !== "already_exists"
+            ? `${result.registryMessage ?? "The on-chain registration was verified, but the static registry needs attention."} The transaction remains confirmed.`
+            : `Confirmed in block ${result.blockHeight}; metadata label ${CERT_METADATA_LABEL} matches this certificate.`
+        );
       }
     } catch (err) {
       if (!isMountedRef.current) return;

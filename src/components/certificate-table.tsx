@@ -3,7 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Certificate, updateCertificate } from "@/lib/certificates";
-import { checkCertificateRegistration, formatKoiosError, getPreprodExplorerTxUrl } from "@/lib/cardano";
+import {
+  checkCertificateRegistration,
+  formatKoiosError,
+  getPreprodExplorerTxUrl,
+  type CertificateRegistrationCheck,
+} from "@/lib/cardano";
 import { formatDate, truncateHash } from "@/lib/utils";
 import CertificateModal from "@/components/certificate-modal";
 
@@ -66,6 +71,7 @@ export default function CertificateTable({
     certificateId: string;
     kind: "pending" | "error" | "confirmed";
     text: string;
+    registryEntry?: Extract<CertificateRegistrationCheck, { status: "confirmed" }>["registryEntry"];
   } | null>(null);
 
   const refreshConfirmation = async (certificate: Certificate) => {
@@ -100,9 +106,14 @@ export default function CertificateTable({
         setConfirmationMessage({
           certificateId: certificate.id,
           kind: updated ? "confirmed" : "error",
-          text: updated
-            ? `Confirmed in block ${result.blockHeight}; metadata matches this certificate.`
-            : "Koios verified the transaction, but the saved certificate record could not be updated.",
+          text: !updated
+            ? "Koios verified the transaction, but the saved certificate record could not be updated."
+            : result.registryStatus === "manual_update_required"
+              ? result.registryMessage ?? "Confirmed on-chain. Add the entry to the static registry and redeploy."
+              : result.registryStatus === "conflict" || result.registryStatus === "unavailable"
+                ? result.registryMessage ?? "Confirmed on-chain, but the static registry update needs attention."
+                : `Confirmed in block ${result.blockHeight}; metadata matches this certificate.`,
+          registryEntry: result.registryEntry,
         });
       }
     } catch (error) {
@@ -210,7 +221,7 @@ export default function CertificateTable({
                             <span className={`w-1.5 h-1.5 rounded-full ${reg.dotClass}`} />
                             {reg.label}
                           </span>
-                          {cert.registrationStatus === "Submitted" && cert.transactionHash && (
+                          {(cert.registrationStatus === "Submitted" || cert.registrationStatus === "Confirmed") && cert.transactionHash && (
                             <>
                               <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                                 <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-amber-500 border-t-transparent" aria-hidden="true" />
@@ -222,15 +233,33 @@ export default function CertificateTable({
                                 disabled={checkingCertificateId !== null}
                                 className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                               >
-                                {checkingCertificateId === cert.id ? "Checking..." : "↻ Check Koios"}
+                                {checkingCertificateId === cert.id
+                                  ? "Checking..."
+                                  : cert.registrationStatus === "Confirmed"
+                                    ? "↻ Verify / Publish"
+                                    : "↻ Check Koios"}
                               </button>
                             </>
                           )}
                         </div>
                         {confirmationMessage?.certificateId === cert.id && (
-                          <p className={`mt-1 max-w-xs whitespace-normal text-[11px] ${confirmationMessage.kind === "error" ? "text-red-700" : confirmationMessage.kind === "confirmed" ? "text-emerald-700" : "text-slate-500"}`}>
-                            {confirmationMessage.text}
-                          </p>
+                          <div className={`mt-1 max-w-xs whitespace-normal text-[11px] ${confirmationMessage.kind === "error" ? "text-red-700" : confirmationMessage.kind === "confirmed" ? "text-emerald-700" : "text-slate-500"}`}>
+                            <p>{confirmationMessage.text}</p>
+                            {confirmationMessage.registryEntry && (
+                              <div className="mt-2 space-y-1">
+                                <pre className="max-h-32 overflow-auto rounded bg-slate-950 p-2 text-left text-[9px] text-slate-100">
+                                  {JSON.stringify(confirmationMessage.registryEntry, null, 2)}
+                                </pre>
+                                <button
+                                  type="button"
+                                  onClick={() => void navigator.clipboard.writeText(JSON.stringify(confirmationMessage.registryEntry, null, 2))}
+                                  className="rounded border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700"
+                                >
+                                  Copy registry JSON
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 
