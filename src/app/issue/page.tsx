@@ -6,9 +6,8 @@ import { useWallet, useAddress, useNetwork } from "@meshsdk/react";
 import {
   Certificate,
   RegistrationStatus,
+  CERTIFICATE_HASH_SCHEMES,
   generateCertificateId,
-  computeSha256,
-  getCertificatePayload,
   saveCertificate,
   updateCertificate,
 } from "@/lib/certificates";
@@ -22,6 +21,12 @@ import {
   formatLovelaceToAda,
   formatKoiosError,
 } from "@/lib/cardano";
+import {
+  downloadCertificatePdf,
+  downloadStoredCertificatePdf,
+  generateCertificatePdf,
+  getCertificateVerificationUrl,
+} from "@/lib/certificate-pdf";
 import { copyToClipboard } from "@/lib/utils";
 
 export default function IssueCertificatePage() {
@@ -55,6 +60,8 @@ export default function IssueCertificatePage() {
   const [copiedId, setCopiedId] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedTxHash, setCopiedTxHash] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfDownloadError, setPdfDownloadError] = useState<string | null>(null);
 
   const isMountedRef = useRef(true);
   useEffect(() => {
@@ -142,28 +149,21 @@ export default function IssueCertificatePage() {
     setStatusNote(null);
 
     try {
-      // 1. Generate unique certificate ID
       const certId = generateCertificateId();
-
-      // 2. Generate SHA-256 hash from certificate information using Web Crypto API
-      const payloadString = getCertificatePayload({
-        id: certId,
-        studentName,
-        courseName,
-        institutionName,
-        issueDate,
-      });
-
-      const hash = await computeSha256(payloadString);
-
-      // 3. Save certificate locally as Draft (not yet blockchain registered)
-      const newCertificate: Certificate = {
+      const certificateData = {
         id: certId,
         studentName: studentName.trim(),
         courseName: courseName.trim(),
         institutionName: institutionName.trim(),
         issueDate: issueDate.trim(),
-        hash,
+      };
+      const verificationUrl = getCertificateVerificationUrl(certId);
+      const pdf = await generateCertificatePdf(certificateData, verificationUrl);
+      const newCertificate: Certificate = {
+        ...certificateData,
+        hash: pdf.sha256,
+        hashScheme: CERTIFICATE_HASH_SCHEMES.PDF_SHA256,
+        verificationUrl,
         status: "Pending",
         blockchainNetwork: "Cardano Preprod",
         registrationStatus: "Draft",
@@ -171,17 +171,20 @@ export default function IssueCertificatePage() {
 
       saveCertificate(newCertificate);
       setIssuedCertificate(newCertificate);
-
-      // 4. Prepare Cardano transaction if Lace is connected on Preprod/Testnet
+      downloadCertificatePdf(pdf.bytes, certId);
       await prepareCardanoTx(newCertificate);
     } catch (err) {
-      console.error("Error creating certificate:", err);
-      setErrors({ form: "Failed to generate certificate hash. Please try again." });
+      console.error("Error creating PDF certificate:", err);
+      setErrors({
+        form:
+          err instanceof Error
+            ? err.message
+            : "Failed to generate the PDF certificate and SHA-256 digest.",
+      });
     } finally {
       setIsPreparing(false);
     }
   };
-
   const checkAndApplyConfirmation = async (certificate: Certificate) => {
     try {
       const result = await checkCertificateRegistration(
@@ -348,6 +351,20 @@ export default function IssueCertificatePage() {
     setStatusNote(null);
   };
 
+  const handleDownloadPdf = async () => {
+    if (!issuedCertificate) return;
+    setIsDownloadingPdf(true);
+    setPdfDownloadError(null);
+    try {
+      await downloadStoredCertificatePdf(issuedCertificate);
+    } catch (error) {
+      setPdfDownloadError(
+        error instanceof Error ? error.message : "Could not download this PDF certificate."
+      );
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
   const handleCopy = async (text: string, type: "id" | "hash" | "tx") => {
     const success = await copyToClipboard(text);
     if (success) {
@@ -400,7 +417,7 @@ export default function IssueCertificatePage() {
           Issue New Academic Certificate
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Generate a deterministic SHA-256 credential hash and register its non-sensitive proof on Cardano Preprod.
+          Generate a downloadable PDF certificate and register its PDF-byte SHA-256 proof on Cardano Preprod.
         </p>
       </div>
 
@@ -480,7 +497,7 @@ export default function IssueCertificatePage() {
           <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                SHA-256 Certificate Hash
+                SHA-256 PDF File Digest
               </span>
               <button
                 type="button"
@@ -565,6 +582,19 @@ export default function IssueCertificatePage() {
             </div>
           )}
 
+          {issuedCertificate.hashScheme === CERTIFICATE_HASH_SCHEMES.PDF_SHA256 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleDownloadPdf()}
+                disabled={isDownloadingPdf}
+                className="px-4 py-2 rounded-lg border border-blue-200 bg-white text-blue-700 text-xs font-semibold hover:bg-blue-50 disabled:opacity-50"
+              >
+                {isDownloadingPdf ? "Preparing PDF..." : "Download Certificate PDF"}
+              </button>
+              {pdfDownloadError && <p className="text-xs text-red-700">{pdfDownloadError}</p>}
+            </div>
+          )}
           {/* Submitted / Confirmed Transaction Details */}
           {issuedCertificate.transactionHash && (
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
@@ -764,8 +794,8 @@ export default function IssueCertificatePage() {
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
               <span className="font-bold text-slate-700 block">🔒 Privacy-Preserving Hash & Cardano Registration</span>
               <p>
-                Submitting this form computes a SHA-256 hash in your browser and prepares a Cardano
-                Preprod transaction containing only the Certificate ID and hash (no student PII).
+                Submitting this form creates and downloads the PDF, hashes its exact bytes, and prepares a Cardano
+                Preprod transaction containing only the Certificate ID and PDF hash (no student PII).
                 You will review the metadata and fee before signing in Lace.
               </p>
             </div>

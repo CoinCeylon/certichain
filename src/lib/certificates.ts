@@ -1,5 +1,12 @@
 import { useSyncExternalStore } from "react";
 
+export const CERTIFICATE_HASH_SCHEMES = {
+  LEGACY_FIELDS_JSON_SHA256: "LEGACY_FIELDS_JSON_SHA256",
+  PDF_SHA256: "PDF_SHA256",
+} as const;
+
+export type CertificateHashScheme =
+  (typeof CERTIFICATE_HASH_SCHEMES)[keyof typeof CERTIFICATE_HASH_SCHEMES];
 export type RegistrationStatus =
   | "Draft"
   | "Awaiting Signature"
@@ -14,6 +21,8 @@ export interface Certificate {
   institutionName: string;
   issueDate: string;
   hash: string;
+  hashScheme?: CertificateHashScheme;
+  verificationUrl?: string;
   status: "Verified" | "Pending";
   transactionHash?: string;
   blockchainNetwork?: string;
@@ -111,26 +120,36 @@ export function useCertificates(): Certificate[] {
 /**
  * Computes a standard SHA-256 hex digest using Web Crypto API
  */
-export async function computeSha256(data: string): Promise<string> {
-  if (typeof window !== "undefined" && window.crypto && window.crypto.subtle) {
-    const encoder = new TextEncoder();
-    const dataBuffer = encoder.encode(data);
-    const hashBuffer = await window.crypto.subtle.digest("SHA-256", dataBuffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+export async function computeSha256Bytes(data: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Web Crypto is unavailable; this certificate cannot be assigned a valid SHA-256 digest.");
   }
 
-  // Fallback for non-browser or mock environments
-  let hash = 0;
-  for (let i = 0; i < data.length; i++) {
-    const char = data.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash |= 0;
-  }
-  const hex = Math.abs(hash).toString(16).padStart(8, "0");
-  return (hex + hex + hex + hex + hex + hex + hex + hex).slice(0, 64);
+  const exactBytes = data.buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength
+  ) as ArrayBuffer;
+  const hashBuffer = await globalThis.crypto.subtle.digest("SHA-256", exactBytes);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
 }
 
+/**
+ * Computes SHA-256 from the UTF-8 bytes of a string (legacy certificate payloads).
+ */
+export async function computeSha256(data: string): Promise<string> {
+  return computeSha256Bytes(new TextEncoder().encode(data));
+}
+
+/**
+ * Missing schemes identify certificates created before scheme versioning.
+ */
+export function getCertificateHashScheme(
+  certificate: Pick<Certificate, "hashScheme">
+): CertificateHashScheme {
+  return certificate.hashScheme ?? CERTIFICATE_HASH_SCHEMES.LEGACY_FIELDS_JSON_SHA256;
+}
 /**
  * Generates deterministic payload string to hash
  */

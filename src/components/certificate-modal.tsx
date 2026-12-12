@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Certificate } from "@/lib/certificates";
+import { Certificate, CERTIFICATE_HASH_SCHEMES, getCertificateHashScheme } from "@/lib/certificates";
 import { getPreprodExplorerTxUrl } from "@/lib/cardano";
 import { copyToClipboard, formatDate } from "@/lib/utils";
+import { downloadStoredCertificatePdf } from "@/lib/certificate-pdf";
 
 interface CertificateModalProps {
   certificate: Certificate | null;
@@ -16,9 +17,25 @@ export default function CertificateModal({
   onClose,
 }: CertificateModalProps) {
   const [copied, setCopied] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   if (!certificate) return null;
 
+  const handleDownloadPdf = async () => {
+    if (!certificate) return;
+    setIsDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadStoredCertificatePdf(certificate);
+    } catch (error) {
+      setDownloadError(
+        error instanceof Error ? error.message : "Could not generate the certificate PDF."
+      );
+    } finally {
+      setIsDownloading(false);
+    }
+  };
   const handleCopyHash = async () => {
     const success = await copyToClipboard(certificate.hash);
     if (success) {
@@ -152,7 +169,7 @@ export default function CertificateModal({
                 <svg className="w-3.5 h-3.5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
-                SHA-256 Cryptographic Hash
+                {getCertificateHashScheme(certificate) === CERTIFICATE_HASH_SCHEMES.PDF_SHA256 ? "SHA-256 PDF File Digest" : "SHA-256 Fields JSON Digest (Legacy)"}
               </span>
               <button
                 type="button"
@@ -177,14 +194,25 @@ export default function CertificateModal({
           </div>
         </div>
 
+        {downloadError && <p className="mb-2 text-xs text-red-700">{downloadError}</p>}
         {/* Modal Actions */}
-        <div className="flex items-center justify-between gap-3 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <button
             onClick={onClose}
             className="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors"
           >
             Close
           </button>
+          {getCertificateHashScheme(certificate) === CERTIFICATE_HASH_SCHEMES.PDF_SHA256 && (
+            <button
+              type="button"
+              onClick={() => void handleDownloadPdf()}
+              disabled={isDownloading}
+              className="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 disabled:opacity-50 transition-colors"
+            >
+              {isDownloading ? "Preparing PDF..." : "Download PDF"}
+            </button>
+          )}
           <Link
             href={`/verify?id=${encodeURIComponent(certificate.id)}`}
             onClick={onClose}

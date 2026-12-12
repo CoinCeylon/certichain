@@ -3,7 +3,7 @@
 import { useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { getCertificateById, useCertificates, Certificate, DEMO_CERTIFICATES } from "@/lib/certificates";
+import { getCertificateById, useCertificates, Certificate, DEMO_CERTIFICATES, CERTIFICATE_HASH_SCHEMES, getCertificateHashScheme } from "@/lib/certificates";
 import { copyToClipboard, formatDate } from "@/lib/utils";
 
 interface VerifyCardProps {
@@ -233,7 +233,7 @@ function VerifyCard({ initialId }: VerifyCardProps) {
                   <svg className="w-3.5 h-3.5 text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                   </svg>
-                  SHA-256 Digest
+                  {getCertificateHashScheme(result) === CERTIFICATE_HASH_SCHEMES.PDF_SHA256 ? "SHA-256 PDF File Digest" : "SHA-256 Fields JSON Digest (Legacy)"}
                 </span>
                 <button
                   type="button"
