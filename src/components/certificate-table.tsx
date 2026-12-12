@@ -78,11 +78,7 @@ export default function CertificateTable({
     });
 
     try {
-      const result = await checkCertificateRegistration(
-        certificate.transactionHash,
-        certificate.id,
-        certificate.hash
-      );
+      const result = await checkCertificateRegistration(certificate.transactionHash, certificate);
       if (result.status === "pending") {
         setConfirmationMessage({
           certificateId: certificate.id,

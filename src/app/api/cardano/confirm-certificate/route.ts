@@ -1,7 +1,9 @@
-import {
-  CERT_METADATA_LABEL,
-  KOIOS_PREPROD_URL,
-} from "@/lib/cardano";
+import { createHash } from "node:crypto";
+
+const KOIOS_PREPROD_URL = "https://preprod.koios.rest/api/v1";
+const CERT_METADATA_LABEL = 1337;
+const LEGACY_HASH_SCHEME = "LEGACY_FIELDS_JSON_SHA256";
+const PDF_HASH_SCHEME = "PDF_SHA256";
 
 interface KoiosTransaction {
   tx_hash?: string;
@@ -19,6 +21,11 @@ interface CertificateRegistrationMetadata {
   type?: unknown;
   certificateId?: unknown;
   certificateHash?: unknown;
+  studentName?: unknown;
+  courseName?: unknown;
+  institutionName?: unknown;
+  issueDate?: unknown;
+  hashScheme?: unknown;
   version?: unknown;
 }
 
@@ -106,13 +113,42 @@ export async function POST(request: Request) {
   }
 
   const input = body as Record<string, unknown>;
-  const { txHash, certificateId, certificateHash } = input;
+  const {
+    txHash,
+    certificateId,
+    certificateHash,
+    hashScheme,
+    studentName,
+    courseName,
+    institutionName,
+    issueDate,
+  } = input;
   if (
     typeof txHash !== "string" || !/^[0-9a-f]{64}$/i.test(txHash) ||
     typeof certificateId !== "string" || certificateId.trim().length === 0 || certificateId.length > 128 ||
-    typeof certificateHash !== "string" || !/^[0-9a-f]{64}$/i.test(certificateHash)
+    typeof certificateHash !== "string" || !/^[0-9a-f]{64}$/i.test(certificateHash) ||
+    (hashScheme !== LEGACY_HASH_SCHEME && hashScheme !== PDF_HASH_SCHEME) ||
+    (hashScheme === LEGACY_HASH_SCHEME &&
+      [studentName, courseName, institutionName, issueDate].some((field) => typeof field !== "string"))
   ) {
     return Response.json({ error: { code: "INVALID_REQUEST", message: "Transaction hash, certificate ID, or certificate SHA-256 hash is invalid." } }, { status: 400 });
+  }
+
+  if (hashScheme === LEGACY_HASH_SCHEME) {
+    const legacyPayload = JSON.stringify({
+      id: certificateId.trim(),
+      studentName: (studentName as string).trim(),
+      courseName: (courseName as string).trim(),
+      institutionName: (institutionName as string).trim(),
+      issueDate: (issueDate as string).trim(),
+    });
+    const computedLegacyHash = createHash("sha256").update(legacyPayload, "utf8").digest("hex");
+    if (computedLegacyHash !== certificateHash.toLowerCase()) {
+      return Response.json({
+        status: "invalid" as const,
+        message: "The saved legacy SHA-256 does not match the certificate fields.",
+      });
+    }
   }
 
   try {
@@ -149,13 +185,21 @@ export async function POST(request: Request) {
       });
     }
 
+    const metadataSchemeMatches =
+      (hashScheme === LEGACY_HASH_SCHEME &&
+        registration.version === 1 &&
+        registration.hashScheme === undefined) ||
+      (hashScheme === PDF_HASH_SCHEME &&
+        registration.version === 2 &&
+        registration.hashScheme === PDF_HASH_SCHEME);
+
     if (
       registration.application !== "CertiChain" ||
       registration.type !== "certificate_registration" ||
-      registration.version !== 1 ||
       registration.certificateId !== certificateId ||
       typeof registration.certificateHash !== "string" ||
-      registration.certificateHash.toLowerCase() !== certificateHash.toLowerCase()
+      registration.certificateHash.toLowerCase() !== certificateHash.toLowerCase() ||
+      !metadataSchemeMatches
     ) {
       return Response.json({
         status: "invalid" as const,

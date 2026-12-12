@@ -1,5 +1,11 @@
 import { KoiosProvider, MeshTxBuilder } from "@meshsdk/core";
 import type { MeshCardanoBrowserWallet } from "@meshsdk/react";
+import {
+  CERTIFICATE_HASH_SCHEMES,
+  type Certificate,
+  type CertificateHashScheme,
+  getCertificateHashScheme,
+} from "@/lib/certificates";
 
 export const KOIOS_PREPROD_URL = "https://preprod.koios.rest/api/v1";
 
@@ -14,27 +20,53 @@ export const TEST_TRANSACTION_METADATA = {
 
 export const CERT_METADATA_LABEL = 1337;
 
-export interface CertificateRegistrationMetadata {
-  application: "CertiChain";
-  type: "certificate_registration";
-  certificateId: string;
-  certificateHash: string;
-  version: 1;
-}
+export type CertificateRegistrationMetadata =
+  | {
+      application: "CertiChain";
+      type: "certificate_registration";
+      certificateId: string;
+      certificateHash: string;
+      version: 1;
+    }
+  | {
+      application: "CertiChain";
+      type: "certificate_registration";
+      certificateId: string;
+      certificateHash: string;
+      hashScheme: typeof CERTIFICATE_HASH_SCHEMES.PDF_SHA256;
+      version: 2;
+    };
 
 export function buildCertificateRegistrationMetadata(
   certificateId: string,
-  certificateHash: string
+  certificateHash: string,
+  hashScheme: CertificateHashScheme = CERTIFICATE_HASH_SCHEMES.LEGACY_FIELDS_JSON_SHA256
 ): CertificateRegistrationMetadata {
-  return {
-    application: "CertiChain",
-    type: "certificate_registration",
+  if (new TextEncoder().encode(certificateId).byteLength > 64) {
+    throw new Error("Certificate ID exceeds Cardano’s 64-byte metadata text limit.");
+  }
+  if (!/^[0-9a-f]{64}$/i.test(certificateHash)) {
+    throw new Error("Certificate hash must be a 32-byte SHA-256 hex digest.");
+  }
+
+  const common = {
+    application: "CertiChain" as const,
+    type: "certificate_registration" as const,
     certificateId,
     certificateHash,
-    version: 1,
   };
+  if (hashScheme === CERTIFICATE_HASH_SCHEMES.PDF_SHA256) {
+    return {
+      ...common,
+      hashScheme: CERTIFICATE_HASH_SCHEMES.PDF_SHA256,
+      version: 2,
+    };
+  }
+  if (hashScheme !== CERTIFICATE_HASH_SCHEMES.LEGACY_FIELDS_JSON_SHA256) {
+    throw new Error("Unsupported certificate hash scheme.");
+  }
+  return { ...common, version: 1 };
 }
-
 export interface BuiltMetadataTxResult {
   unsignedTx: string;
   estimatedFee: string | null;
@@ -94,13 +126,31 @@ export type CertificateRegistrationCheck =
 
 export async function checkCertificateRegistration(
   txHash: string,
-  certificateId: string,
-  certificateHash: string
+  certificate: Pick<
+    Certificate,
+    | "id"
+    | "hash"
+    | "hashScheme"
+    | "studentName"
+    | "courseName"
+    | "institutionName"
+    | "issueDate"
+  >
 ): Promise<CertificateRegistrationCheck> {
+  const hashScheme = getCertificateHashScheme(certificate);
   const response = await fetch("/api/cardano/confirm-certificate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ txHash, certificateId, certificateHash }),
+    body: JSON.stringify({
+      txHash,
+      certificateId: certificate.id,
+      certificateHash: certificate.hash,
+      hashScheme,
+      studentName: certificate.studentName,
+      courseName: certificate.courseName,
+      institutionName: certificate.institutionName,
+      issueDate: certificate.issueDate,
+    }),
     cache: "no-store",
   });
 

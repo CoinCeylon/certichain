@@ -7,6 +7,7 @@ import {
   Certificate,
   RegistrationStatus,
   CERTIFICATE_HASH_SCHEMES,
+  getCertificateHashScheme,
   generateCertificateId,
   saveCertificate,
   updateCertificate,
@@ -113,7 +114,17 @@ export default function IssueCertificatePage() {
 
     setIsBuildingTx(true);
     try {
-      const metadata = buildCertificateRegistrationMetadata(cert.id, cert.hash);
+      const hashScheme = getCertificateHashScheme(cert);
+      if (hashScheme === CERTIFICATE_HASH_SCHEMES.PDF_SHA256) {
+        if (!cert.verificationUrl) {
+          throw new Error("The PDF certificate is missing its saved verification URL.");
+        }
+        const regeneratedPdf = await generateCertificatePdf(cert, cert.verificationUrl);
+        if (regeneratedPdf.sha256 !== cert.hash) {
+          throw new Error("The generated PDF bytes do not match the stored PDF_SHA256 digest. Registration was not prepared.");
+        }
+      }
+      const metadata = buildCertificateRegistrationMetadata(cert.id, cert.hash, hashScheme);
       const built = await buildMetadataTransaction(
         wallet,
         CERT_METADATA_LABEL,
@@ -187,11 +198,7 @@ export default function IssueCertificatePage() {
   };
   const checkAndApplyConfirmation = async (certificate: Certificate) => {
     try {
-      const result = await checkCertificateRegistration(
-        certificate.transactionHash!,
-        certificate.id,
-        certificate.hash
-      );
+      const result = await checkCertificateRegistration(certificate.transactionHash!, certificate);
 
       if (result.status === "pending") {
         if (isMountedRef.current) {
@@ -400,7 +407,8 @@ export default function IssueCertificatePage() {
     ? {
         [CERT_METADATA_LABEL]: buildCertificateRegistrationMetadata(
           issuedCertificate.id,
-          issuedCertificate.hash
+          issuedCertificate.hash,
+          getCertificateHashScheme(issuedCertificate)
         ),
       }
     : null;
@@ -510,6 +518,7 @@ export default function IssueCertificatePage() {
             <p className="font-mono text-xs text-slate-300 break-all bg-slate-950 p-2.5 rounded-lg border border-slate-800 select-all">
               {issuedCertificate.hash}
             </p>
+            <p className="text-[10px] text-slate-400">Hash scheme: {getCertificateHashScheme(issuedCertificate)}</p>
           </div>
 
           {/* On-Chain Metadata Preview */}

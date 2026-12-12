@@ -191,6 +191,7 @@ export default function CertificateModal({
             <div className="bg-slate-900 rounded-lg p-2.5 text-slate-300 font-mono text-[11px] break-all border border-slate-800 select-all">
               {certificate.hash}
             </div>
+            <p className="text-[10px] text-slate-400">Hash scheme: {getCertificateHashScheme(certificate)}</p>
           </div>
         </div>
 
