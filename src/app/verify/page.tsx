@@ -3,7 +3,7 @@
 import { useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { getCertificateById, Certificate, DEMO_CERTIFICATES } from "@/lib/certificates";
+import { getCertificateById, useCertificates, Certificate, DEMO_CERTIFICATES } from "@/lib/certificates";
 import { copyToClipboard, formatDate } from "@/lib/utils";
 
 interface VerifyCardProps {
@@ -13,12 +13,14 @@ interface VerifyCardProps {
 function VerifyCard({ initialId }: VerifyCardProps) {
   const [certificateId, setCertificateId] = useState(initialId);
   const [searchedId, setSearchedId] = useState(initialId.trim());
-  const [result, setResult] = useState<Certificate | null | "not_found">(() => {
-    const clean = initialId.trim();
-    if (!clean) return null;
-    const found = getCertificateById(clean);
-    return found || "not_found";
-  });
+  const [resultId, setResultId] = useState<string | null | "not_found">(() =>
+    initialId.trim() || null
+  );
+  const certificates = useCertificates();
+  const result: Certificate | null | "not_found" =
+    resultId === null || resultId === "not_found"
+      ? resultId
+      : certificates.find((certificate) => certificate.id === resultId) ?? "not_found";
   const [isVerifying, setIsVerifying] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
 
@@ -32,7 +34,7 @@ function VerifyCard({ initialId }: VerifyCardProps) {
     // Simulated short delay for verification feel
     setTimeout(() => {
       const found = getCertificateById(cleanId);
-      setResult(found || "not_found");
+      setResultId(found?.id ?? "not_found");
       setIsVerifying(false);
     }, 250);
   };

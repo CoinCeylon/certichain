@@ -189,15 +189,18 @@ export default function IssueCertificatePage() {
         certificate.id,
         certificate.hash
       );
-      if (!isMountedRef.current) return;
 
       if (result.status === "pending") {
-        setStatusNote("Transaction is not yet indexed by Koios. It remains Submitted; retry in 10–15 seconds.");
+        if (isMountedRef.current) {
+          setStatusNote("Transaction is not yet indexed by Koios. It remains Submitted; retry in 10–15 seconds.");
+        }
         return;
       }
       if (result.status === "invalid") {
-        setStatusNote(null);
-        setTxError(result.message);
+        if (isMountedRef.current) {
+          setStatusNote(null);
+          setTxError(result.message);
+        }
         return;
       }
 
@@ -206,9 +209,18 @@ export default function IssueCertificatePage() {
         status: "Verified",
         registeredAt: new Date().toISOString(),
       });
-      if (confirmedCert) setIssuedCertificate(confirmedCert);
-      setTxError(null);
-      setStatusNote(`Confirmed in block ${result.blockHeight}; metadata label ${CERT_METADATA_LABEL} matches this certificate.`);
+      if (!confirmedCert) {
+        if (isMountedRef.current) {
+          setTxError("Koios verified this transaction, but the saved certificate record could not be updated.");
+        }
+        return;
+      }
+
+      if (isMountedRef.current) {
+        setIssuedCertificate(confirmedCert);
+        setTxError(null);
+        setStatusNote(`Confirmed in block ${result.blockHeight}; metadata label ${CERT_METADATA_LABEL} matches this certificate.`);
+      }
     } catch (err) {
       if (!isMountedRef.current) return;
       setStatusNote("The certificate remains Submitted. Retry the Koios check when the service is available.");

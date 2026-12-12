@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Certificate } from "@/lib/certificates";
-import { getPreprodExplorerTxUrl } from "@/lib/cardano";
+import { Certificate, updateCertificate } from "@/lib/certificates";
+import { checkCertificateRegistration, formatKoiosError, getPreprodExplorerTxUrl } from "@/lib/cardano";
 import { formatDate, truncateHash } from "@/lib/utils";
 import CertificateModal from "@/components/certificate-modal";
 
@@ -59,8 +59,66 @@ export default function CertificateTable({
   certificates,
   emptyMessage = "No certificates found in registry.",
 }: CertificateTableProps) {
-  const [selectedCertificate, setSelectedCertificate] = useState<Certificate | null>(null);
+  const [selectedCertificateId, setSelectedCertificateId] = useState<string | null>(null);
+  const selectedCertificate =
+    certificates.find((certificate) => certificate.id === selectedCertificateId) ?? null;  const [checkingCertificateId, setCheckingCertificateId] = useState<string | null>(null);
+  const [confirmationMessage, setConfirmationMessage] = useState<{
+    certificateId: string;
+    kind: "pending" | "error" | "confirmed";
+    text: string;
+  } | null>(null);
 
+  const refreshConfirmation = async (certificate: Certificate) => {
+    if (!certificate.transactionHash || checkingCertificateId) return;
+    setCheckingCertificateId(certificate.id);
+    setConfirmationMessage({
+      certificateId: certificate.id,
+      kind: "pending",
+      text: "Checking Preprod inclusion and certificate metadata...",
+    });
+
+    try {
+      const result = await checkCertificateRegistration(
+        certificate.transactionHash,
+        certificate.id,
+        certificate.hash
+      );
+      if (result.status === "pending") {
+        setConfirmationMessage({
+          certificateId: certificate.id,
+          kind: "pending",
+          text: "Still pending in Koios. Retry shortly; the saved status was not changed.",
+        });
+      } else if (result.status === "invalid") {
+        setConfirmationMessage({
+          certificateId: certificate.id,
+          kind: "error",
+          text: result.message,
+        });
+      } else {
+        const updated = updateCertificate(certificate.id, {
+          registrationStatus: "Confirmed",
+          status: "Verified",
+          registeredAt: new Date().toISOString(),
+        });
+        setConfirmationMessage({
+          certificateId: certificate.id,
+          kind: updated ? "confirmed" : "error",
+          text: updated
+            ? `Confirmed in block ${result.blockHeight}; metadata matches this certificate.`
+            : "Koios verified the transaction, but the saved certificate record could not be updated.",
+        });
+      }
+    } catch (error) {
+      setConfirmationMessage({
+        certificateId: certificate.id,
+        kind: "error",
+        text: `${formatKoiosError(error, "Unable to query Koios Preprod.")} The saved status was not changed; retry when the service is available.`,
+      });
+    } finally {
+      setCheckingCertificateId(null);
+    }
+  };
   if (certificates.length === 0) {
     return (
       <div className="text-center py-12 px-4 rounded-xl bg-slate-50/50 border border-dashed border-slate-300">
@@ -148,13 +206,30 @@ export default function CertificateTable({
                       </td>
 
                       {/* Blockchain Registration Status */}
-                      <td className="whitespace-nowrap px-3 py-4 text-xs">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${reg.badgeClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${reg.dotClass}`} />
-                          {reg.label}
-                        </span>
+                      <td className="px-3 py-4 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${reg.badgeClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${reg.dotClass}`} />
+                            {reg.label}
+                          </span>
+                          {cert.registrationStatus === "Submitted" && cert.transactionHash && (
+                            <button
+                              type="button"
+                              onClick={() => void refreshConfirmation(cert)}
+                              disabled={checkingCertificateId !== null}
+                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              {checkingCertificateId === cert.id ? "Checking..." : "↻ Check Koios"}
+                            </button>
+                          )}
+                        </div>
+                        {confirmationMessage?.certificateId === cert.id && (
+                          <p className={`mt-1 max-w-xs whitespace-normal text-[11px] ${confirmationMessage.kind === "error" ? "text-red-700" : confirmationMessage.kind === "confirmed" ? "text-emerald-700" : "text-slate-500"}`}>
+                            {confirmationMessage.text}
+                          </p>
+                        )}
                       </td>
 
                       {/* Transaction Hash & Explorer Link */}
@@ -179,7 +254,7 @@ export default function CertificateTable({
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => setSelectedCertificate(cert)}
+                            onClick={() => setSelectedCertificateId(cert.id)}
                             className="px-2.5 py-1.5 rounded-md text-slate-700 bg-slate-100 hover:bg-slate-200 font-semibold transition-colors cursor-pointer"
                           >
                             View
@@ -204,7 +279,7 @@ export default function CertificateTable({
       {/* Detail Credential Modal */}
       <CertificateModal
         certificate={selectedCertificate}
-        onClose={() => setSelectedCertificate(null)}
+        onClose={() => setSelectedCertificateId(null)}
       />
     </>
   );
