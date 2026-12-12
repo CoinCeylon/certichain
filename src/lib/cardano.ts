@@ -97,65 +97,32 @@ export async function checkCertificateRegistration(
   certificateId: string,
   certificateHash: string
 ): Promise<CertificateRegistrationCheck> {
-  const request = async (endpoint: "tx_info" | "tx_metadata") => {
-    const response = await fetch(`${KOIOS_PREPROD_URL}/${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ _tx_hashes: [txHash] }),
-    });
-    if (!response.ok) {
-      const error = new Error(`Koios Preprod request failed (HTTP ${response.status}).`);
-      Object.assign(error, { status: response.status });
-      throw error;
-    }
-    return response.json() as Promise<unknown>;
-  };
+  const response = await fetch("/api/cardano/confirm-certificate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ txHash, certificateId, certificateHash }),
+    cache: "no-store",
+  });
 
-  const [txInfoResult, metadataResult] = await Promise.all([
-    request("tx_info"),
-    request("tx_metadata"),
-  ]);
-  const transactions = Array.isArray(txInfoResult)
-    ? (txInfoResult as Array<{ tx_hash?: string; block_height?: number | null; block_hash?: string | null }>)
-    : [];
-  const transaction = transactions.find(
-    (item) => item.tx_hash?.toLowerCase() === txHash.toLowerCase()
-  );
-
-  if (!transaction || !transaction.block_height || !transaction.block_hash) {
-    return { status: "pending" };
+  const payload = (await response.json().catch(() => null)) as
+    | (CertificateRegistrationCheck & { error?: { message?: string; code?: string } })
+    | null;
+  if (!response.ok) {
+    const error = new Error(
+      payload?.error?.message ?? "The CertiChain Koios verification route returned an unexpected error."
+    );
+    Object.assign(error, { status: response.status, code: payload?.error?.code });
+    throw error;
   }
 
-  const metadataRows = Array.isArray(metadataResult)
-    ? (metadataResult as Array<{ tx_hash?: string; metadata?: Record<string, unknown> }>)
-    : [];
-  const metadataRow = metadataRows.find(
-    (item) => item.tx_hash?.toLowerCase() === txHash.toLowerCase()
-  );
-  const label = metadataRow?.metadata?.[String(CERT_METADATA_LABEL)];
-
-  if (!label || typeof label !== "object" || Array.isArray(label)) {
-    return {
-      status: "invalid",
-      message: `Transaction is included in Preprod, but metadata label ${CERT_METADATA_LABEL} is missing.`,
-    };
-  }
-
-  const registration = label as Partial<CertificateRegistrationMetadata>;
   if (
-    registration.application !== "CertiChain" ||
-    registration.type !== "certificate_registration" ||
-    registration.version !== 1 ||
-    registration.certificateId !== certificateId ||
-    registration.certificateHash?.toLowerCase() !== certificateHash.toLowerCase()
+    payload?.status === "pending" ||
+    (payload?.status === "invalid" && typeof payload.message === "string") ||
+    (payload?.status === "confirmed" && Number.isInteger(payload.blockHeight) && payload.blockHeight > 0)
   ) {
-    return {
-      status: "invalid",
-      message: `Transaction is included in Preprod, but metadata label ${CERT_METADATA_LABEL} does not match this certificate ID and SHA-256 hash.`,
-    };
+    return payload as CertificateRegistrationCheck;
   }
-
-  return { status: "confirmed", blockHeight: transaction.block_height };
+  throw new Error("The CertiChain verification route returned an invalid confirmation response.");
 }
 export function createPreprodProvider(): KoiosProvider {
   return new KoiosProvider("preprod");
@@ -187,7 +154,10 @@ export function formatKoiosError(error: unknown, fallback: string): string {
       return "Koios public API rate limit reached (HTTP 429). Please wait a few seconds and try again.";
     }
     if (status && status >= 500) {
-      return `Koios Preprod service temporarily unavailable (HTTP ${status}). Please try again shortly.`;
+      return errObj.message || `Koios Preprod service temporarily unavailable (HTTP ${status}). Please try again shortly.`;
+    }
+    if (errObj.message?.toLowerCase().includes("failed to fetch")) {
+      return "Could not reach the CertiChain confirmation endpoint. Check your connection and retry; the saved certificate status was not changed.";
     }
     if (errObj.message) {
       if (errObj.message.includes("429")) {
