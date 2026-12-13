@@ -1,3 +1,15 @@
 {
-  "certificates": []
+  "certificates": [
+    {
+      "certificateId": "CERT-2026-2941",
+      "studentName": "Avishka Nishada",
+      "courseName": "Data science",
+      "institutionName": "SUSL",
+      "issueDate": "2026-12-11",
+      "certificateHash": "11fc4c6049def9a760e017632b42d382c6c1368ec923dafd8f8f4533e1485208",
+      "hashScheme": "LEGACY_FIELDS_JSON_SHA256",
+      "version": 1,
+      "transactionHash": "4d426024f608f69aa007c7b6b4ddfc53f213de79f652c2acaef73ae5a8ad4eff"
+    }
+  ]
 }
